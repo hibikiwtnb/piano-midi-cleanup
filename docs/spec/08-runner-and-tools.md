@@ -135,7 +135,7 @@
 | 工具 | 用途 |
 |---|---|
 | `src/midi_stats.py` | 音符數、極短音（< 0.05 秒）、低力度音（≤ 30）、音域、平均力度、最多同時按鍵數 |
-| `src/note_text_review.py` | 每個起音組一行文字：小節、拍位、每個音的手、音名與長度（拍）；可另產逐小節只讀品質審閱 |
+| `src/note_text_review.py` | 每個起音組一行文字：小節、拍位、每個音的手、音名與長度（拍）；可改用顯示小節、吸附小節線、標示空小節，或另產逐小節只讀品質審閱 |
 | `src/pianoroll_snapshot.py` | 每 4 小節一張捲簾 PNG，顏色區分手；橫向或直向 |
 | `src/pianoroll_video.py` | 捲簾錄影：見下節 |
 | `src/generate_chord_review.py` | 開發中。輸出每拍的和弦候補表（Tonal.js 判斷） |
@@ -155,7 +155,18 @@ python src/note_text_review.py song_bpmfix.mid --musicxml song.musicxml   --bar-
 - 裝飾音、近音雙音、快速短音群等只是待審候選；其中快速短音群與部分音型需再比對音訊，報告會寫明僅憑 MIDI／譜面無法確定。所有旗標都不構成正確性判定。
 - 每一項疑點保留類型、原因、拍位／秒數、staff／voice（有譜面時），以及可追溯的 MIDI event（track、channel、pitch、start/end tick、秒數、力度）與建議複核類別（疑似多餘音／疑似漏音／疑似時值／僅記譜問題／演奏困難）。
 - 分數只是可解釋的風險排序，高風險不等於已證實錯音。工具只偵測，不刪音、不改 MIDI／MusicXML、不重排譜。
-- `--bar-offset N` 令 `顯示小節 = MIDI 小節 + N`；MusicXML 以顯示小節編號讀取。使用影片或譜面小節前，須先核實該曲 MIDI／影片／譜面的小節對應（例如前導空小節或 MIDI `bar_one_tick`），不可盲目套用固定偏移。
+
+### 小節定位（`src/measure_map.py`）
+
+文字標籤、`--bars` 過濾與逐小節品質審閱共用同一個 `BarMap`，同一個 tick 不會被判到兩個小節。不加任何定位旗標時，小節仍是 MIDI 小節，文字輸出與舊版逐 byte 相同。
+
+- `--bar-offset N`：`顯示小節 = MIDI 小節 + N`，標籤、`--bars` 與 MusicXML 都用顯示小節。
+- `--midi-bar-one-tick TICK`：顯示第 1 小節在 MIDI 的哪個 tick（影片工程 `song.json` 的 `midi_bar_one_tick`，例如 480 PPQ 下兩小節前導是 3840）；前導小節因此編為 0 與負號。前導是整數小節時用這個比 `--bar-offset` 精確。
+- `--snap-ticks [N]`：起音落在小節線前 N ticks 以內時，歸到它預期的那一節（只往前，恰在小節線的起音不動）；不給值就用 1/16 beat（480 PPQ 時 30 ticks）。不加這個旗標就不吸附。被吸附的起音，拍位會小於 1.0，表示比對齊的 downbeat 早到。
+- `--show-empty-bars`：沒有新起音的小節也列一行——有前段延音時 `m16 [no onsets] sustaining: D3, F#4`，完全沒有音時 `m16 [empty]`。
+- `--show-midi-bar-numbers`：同時顯示兩套編號，例如 `m20 (midi m22)`；括號內是該小節起點的 MIDI 小節。
+- 品質 JSON 的每一小節另給 `midi_measure`（該小節起點的 MIDI 小節）與 `display_measure`，`inputs` 記 `midi_bar_one_tick` 與 `snap_ticks`；Markdown 標題同時顯示兩者。
+- 使用影片或譜面小節前，仍須先核實該曲 MIDI／影片／譜面的小節對應（前導空小節、`midi_bar_one_tick`、弱起小節），不可盲目套用固定偏移；吸附只處理「整條起音比 grid 早幾 ms」，不會把真正的弱起或切分搬到下一節。
 
 
 ### 捲簾錄影（`pianoroll_video.py`）

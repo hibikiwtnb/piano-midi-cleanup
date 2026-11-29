@@ -22,7 +22,7 @@ from collections import defaultdict
 import mido
 
 from hand_split_channels import CHANNELS, collect_notes, group_notes, hand_fits
-from meter import bar_beats
+from measure_map import BarMap, default_snap_ticks
 from midi_stats import note_name
 
 
@@ -154,12 +154,12 @@ def _octave_pairs(pitches):
     return sorted((pitch, pitch + 12) for pitch in values if pitch + 12 in values)
 
 
-def _beat_in_bar(note, ticks_per_beat, beats_per_bar):
-    return (note['start_ticks'] / ticks_per_beat) % beats_per_bar + 1
+def _beat_in_bar(note, bar_map):
+    return bar_map.beat_in_bar(note['start_ticks'])
 
 
-def _measure_number(note, ticks_per_beat, beats_per_bar):
-    return int(note['start_ticks'] / ticks_per_beat // beats_per_bar) + 1
+def _measure_number(note, bar_map):
+    return bar_map.position_measure(note['start_ticks'])
 
 
 def _tempo_changes(midi_file):
@@ -197,6 +197,7 @@ def _group_reference(group, ticks_per_beat):
 def _empty_measure(measure):
     return {
         'measure': measure,
+        'midi_measure': measure,
         'display_measure': measure,
         'onsets': 0,
         'notes': 0,
@@ -211,9 +212,17 @@ def _merge_issue(measure, issue):
     measure['issues'].append(issue)
 
 
-def _add_midi_issues(measure, group, ticks_per_beat, beats_per_bar):
+def _stamp_measure_numbers(measures, bar_map):
+    """Set the MIDI and display numbering of every measure record from the shared bar map."""
+    for position, measure in measures.items():
+        measure['midi_measure'] = bar_map.midi_measure_of_position(position)
+        measure['display_measure'] = bar_map.display_for_position(position)
+        _score_measure(measure)
+
+
+def _add_midi_issues(measure, group, ticks_per_beat, bar_map):
     pitches = sorted(note['note'] for note in group)
-    beat = _beat_in_bar(group[0], ticks_per_beat, beats_per_bar)
+    beat = _beat_in_bar(group[0], bar_map)
     seconds = group[0]['start_seconds']
     references = _group_reference(group, ticks_per_beat)
     count = len(pitches)
@@ -271,11 +280,18 @@ def _length_seconds(note):
     return note.get('length_seconds', 0.0)
 
 
-def analyze_midi(midi_path, bar_offset=0):
-    """Analyze the MIDI part only. MusicXML notation is not available here."""
+def analyze_midi(midi_path, bar_offset=0, bar_one_tick=0, snap_ticks=None):
+    """Analyze the MIDI part only. MusicXML notation is not available here.
+
+    `bar_one_tick` is the MIDI tick where display measure 1 starts and `snap_ticks` the measure-line
+    tolerance; see `measure_map.BarMap`. `snap_ticks=None` means the 1/16 beat default and 0 off.
+    """
     midi_file = mido.MidiFile(midi_path)
     ticks_per_beat = midi_file.ticks_per_beat
-    beats_per_bar = bar_beats(midi_file)
+    if snap_ticks is None:
+        snap_ticks = default_snap_ticks(ticks_per_beat)
+    bar_map = BarMap.from_midi(midi_file, bar_one_tick=bar_one_tick, bar_offset=bar_offset,
+                               snap_ticks=snap_ticks)
     tempo_changes = _tempo_changes(midi_file)
     notes = collect_notes(midi_file)
     for note in notes:
@@ -285,13 +301,13 @@ def analyze_midi(midi_path, bar_offset=0):
     measures = {}
     groups_by_measure = defaultdict(list)
     for group in groups:
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         groups_by_measure[measure_number].append(group)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         measure['onsets'] += 1
         measure['notes'] += len(group)
         measure['no_onsets'] = False
-        _add_midi_issues(measure, group, ticks_per_beat, beats_per_bar)
+        _add_midi_issues(measure, group, ticks_per_beat, bar_map)
 
     for measure_number, measure in measures.items():
         metrics = _playability_metrics(groups_by_measure[measure_number])
@@ -305,30 +321,30 @@ def analyze_midi(midi_path, bar_offset=0):
                 '僅記譜問題'))
         _score_measure(measure)
 
-    _detect_octave_run_breaks(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_fast_double_stops(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_hand_shifts(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_melodic_doubling(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_repeated_chord_shifts(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_semitone_dyads(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_octave_run_singles(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_octave_thickening(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_rapid_chord_changes(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_fast_bursts(groups, measures, ticks_per_beat, beats_per_bar)
-    _detect_isolated_wide_leaps(groups, measures, ticks_per_beat, beats_per_bar)
+    _detect_octave_run_breaks(groups, measures, ticks_per_beat, bar_map)
+    _detect_fast_double_stops(groups, measures, ticks_per_beat, bar_map)
+    _detect_hand_shifts(groups, measures, ticks_per_beat, bar_map)
+    _detect_melodic_doubling(groups, measures, ticks_per_beat, bar_map)
+    _detect_repeated_chord_shifts(groups, measures, ticks_per_beat, bar_map)
+    _detect_semitone_dyads(groups, measures, ticks_per_beat, bar_map)
+    _detect_octave_run_singles(groups, measures, ticks_per_beat, bar_map)
+    _detect_octave_thickening(groups, measures, ticks_per_beat, bar_map)
+    _detect_rapid_chord_changes(groups, measures, ticks_per_beat, bar_map)
+    _detect_fast_bursts(groups, measures, ticks_per_beat, bar_map)
+    _detect_isolated_wide_leaps(groups, measures, ticks_per_beat, bar_map)
 
-    for measure in measures.values():
-        measure['display_measure'] = measure['measure'] + bar_offset
-        _score_measure(measure)
+    _stamp_measure_numbers(measures, bar_map)
     return {
         'ticks_per_beat': ticks_per_beat,
-        'beats_per_bar': beats_per_bar,
+        'beats_per_bar': bar_map.beats_per_bar,
         'bar_offset': bar_offset,
+        'bar_one_tick': bar_one_tick,
+        'snap_ticks': bar_map.snap_ticks,
         'measures': measures,
     }
 
 
-def _detect_octave_run_breaks(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_octave_run_breaks(groups, measures, ticks_per_beat, bar_map):
     for index, group in enumerate(groups):
         if len(group) != 1 or index == 0 or index + 1 >= len(groups):
             continue
@@ -348,7 +364,7 @@ def _detect_octave_run_breaks(groups, measures, ticks_per_beat, beats_per_bar):
             continue
         if abs(before_gap - after_gap) > 0.35 * max(before_gap, after_gap):
             continue
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         partner = pitch - 12 if pitch - 12 >= 0 else pitch + 12
         _merge_issue(measure, _issue(
@@ -359,13 +375,13 @@ def _detect_octave_run_breaks(groups, measures, ticks_per_beat, beats_per_bar):
                 ', '.join(note_name(item['note']) for item in previous),
                 ', '.join(note_name(item['note']) for item in following),
                 note_name(partner)),
-            '疑似漏音', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar), group[0]['start_seconds'],
+            '疑似漏音', _beat_in_bar(group[0], bar_map), group[0]['start_seconds'],
             _group_reference(group, ticks_per_beat),
             extra={'missing_partner': {'pitch': partner, 'name': note_name(partner)}}))
         _score_measure(measure)
 
 
-def _detect_fast_double_stops(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_fast_double_stops(groups, measures, ticks_per_beat, bar_map):
     run = []
 
     def flush():
@@ -373,7 +389,7 @@ def _detect_fast_double_stops(groups, measures, ticks_per_beat, beats_per_bar):
             return
         first_group = run[0][0]
         first_note = first_group[0]
-        measure_number = _measure_number(first_note, ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(first_note, bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         interval = run[0][1]
         _merge_issue(measure, _issue(
@@ -381,7 +397,7 @@ def _detect_fast_double_stops(groups, measures, ticks_per_beat, beats_per_bar):
             '{} consecutive {} double stops follow within {} seconds each; check whether this passage is '
             'comfortable at the real tempo.'.format(len(run), 'octave' if interval == 12 else 'fifth',
                                                      FAST_ONSET_SECONDS),
-            '演奏困難', _beat_in_bar(first_note, ticks_per_beat, beats_per_bar), first_note['start_seconds'],
+            '演奏困難', _beat_in_bar(first_note, bar_map), first_note['start_seconds'],
             _group_reference(first_group, ticks_per_beat),
             extra={'run_length': len(run), 'interval_semitones': interval}))
         _score_measure(measure)
@@ -403,7 +419,7 @@ def _detect_fast_double_stops(groups, measures, ticks_per_beat, beats_per_bar):
     flush()
 
 
-def _detect_hand_shifts(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_hand_shifts(groups, measures, ticks_per_beat, bar_map):
     previous = {}
     for group in groups:
         by_channel = defaultdict(list)
@@ -422,13 +438,13 @@ def _detect_hand_shifts(groups, measures, ticks_per_beat, beats_per_bar):
             move = max(abs(low - previous_low), abs(high - previous_high))
             if move < OUTER_SHIFT_SEMITONES:
                 continue
-            measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+            measure_number = _measure_number(group[0], bar_map)
             measure = measures.setdefault(measure_number, _empty_measure(measure_number))
             _merge_issue(measure, _issue(
                 'playability', 'fast_hand_shift', 20,
                 'Hand {} moves {} semitones within {:.2f} seconds; check the hand assignment and tempo.'.format(
                     _hand_label(channel), move, gap),
-                '演奏困難', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar),
+                '演奏困難', _beat_in_bar(group[0], bar_map),
                 group[0]['start_seconds'], _group_reference(group, ticks_per_beat),
                 extra={'semitones': move, 'seconds': round(gap, 4)}))
             _score_measure(measure)
@@ -436,7 +452,7 @@ def _detect_hand_shifts(groups, measures, ticks_per_beat, beats_per_bar):
             previous[channel] = (low, high, group[0]['start_seconds'])
 
 
-def _detect_melodic_doubling(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_melodic_doubling(groups, measures, ticks_per_beat, bar_map):
     for index in range(1, len(groups) - 1):
         previous, group, following = groups[index - 1], groups[index], groups[index + 1]
         if len(previous) != 1 or len(group) != 2 or len(following) != 1:
@@ -447,18 +463,18 @@ def _detect_melodic_doubling(groups, measures, ticks_per_beat, beats_per_bar):
         gap_after = following[0]['start_seconds'] - group[0]['start_seconds']
         if not (0 < gap_before <= FAST_ONSET_SECONDS and 0 < gap_after <= FAST_ONSET_SECONDS):
             continue
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         _merge_issue(measure, _issue(
             'naturalness', 'melodic_doubling', 15,
             'A single melodic line becomes a two-note chord for one onset and returns to one note; check whether '
             'the extra note is part of the music or a transcription artefact.',
-            '疑似多餘音', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar), group[0]['start_seconds'],
+            '疑似多餘音', _beat_in_bar(group[0], bar_map), group[0]['start_seconds'],
             _group_reference(group, ticks_per_beat)))
         _score_measure(measure)
 
 
-def _detect_repeated_chord_shifts(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_repeated_chord_shifts(groups, measures, ticks_per_beat, bar_map):
     for index in range(len(groups) - 1):
         first, second = groups[index], groups[index + 1]
         if len(first) < 3 or len(first) != len(second):
@@ -478,7 +494,7 @@ def _detect_repeated_chord_shifts(groups, measures, ticks_per_beat, beats_per_ba
                     and third[0]['start_ticks'] - second[0]['start_ticks'] <= REPEATED_CHORD_WINDOW_BEATS * ticks_per_beat
                     and sorted(note['note'] for note in third) == first_pitches):
                 returns = True
-        measure_number = _measure_number(second[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(second[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         _merge_issue(measure, _issue(
             'naturalness', 'single_note_semitone_shift', 40 if returns else 30,
@@ -487,13 +503,13 @@ def _detect_repeated_chord_shifts(groups, measures, ticks_per_beat, beats_per_ba
                 len(first), abs(changed[0]), '' if abs(changed[0]) == 1 else 's',
                 'returns to the first chord' if returns else 'does not return',
                 'afterwards' if returns else ''),
-            '疑似音高辨識錯誤', _beat_in_bar(second[0], ticks_per_beat, beats_per_bar),
+            '疑似音高辨識錯誤', _beat_in_bar(second[0], bar_map),
             second[0]['start_seconds'], _group_reference(second, ticks_per_beat),
             extra={'offset_semitones': changed[0], 'returns': returns}))
         _score_measure(measure)
 
 
-def _detect_semitone_dyads(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_semitone_dyads(groups, measures, ticks_per_beat, bar_map):
     for group in groups:
         pitches = sorted(note['note'] for note in group)
         if len(pitches) > 4:
@@ -502,20 +518,20 @@ def _detect_semitone_dyads(groups, measures, ticks_per_beat, beats_per_bar):
                      if pitches[index + 1] - pitches[index] <= 2), None)
         if pair is None:
             continue
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         selected = [note for note in group if note['note'] in pair]
         _merge_issue(measure, _issue(
             'naturalness', 'semitone_dyad_candidate', 20,
             'A close-interval dyad {} starts together; keep it if the harmony needs it, otherwise check whether '
             'one pitch was recognised a semitone off.'.format(' / '.join(note_name(pitch) for pitch in pair)),
-            '疑似音高辨識錯誤', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar),
+            '疑似音高辨識錯誤', _beat_in_bar(group[0], bar_map),
             group[0]['start_seconds'], _group_reference(selected, ticks_per_beat),
             extra={'interval_semitones': 1}))
         _score_measure(measure)
 
 
-def _detect_octave_run_singles(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_octave_run_singles(groups, measures, ticks_per_beat, bar_map):
     for index, group in enumerate(groups):
         if len(group) != 1 or index == 0 or index + 1 >= len(groups):
             continue
@@ -534,21 +550,21 @@ def _detect_octave_run_singles(groups, measures, ticks_per_beat, beats_per_bar):
                   and _octave_pairs([note['note'] for note in entry])]
         if len(nearby) < 2:
             continue
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         if any(issue['code'] == 'suspected_missing_octave_note' and issue['beat'] ==
-               round(_beat_in_bar(group[0], ticks_per_beat, beats_per_bar), 3) for issue in measure['issues']):
+               round(_beat_in_bar(group[0], bar_map), 3) for issue in measure['issues']):
             continue
         _merge_issue(measure, _issue(
             'naturalness', 'octave_run_single_note', 40,
             'Single note {} appears beside an octave run; check whether the other octave note is missing or '
             'this single note is a stray note.'.format(note_name(pitch)),
-            '疑似漏音', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar), group[0]['start_seconds'],
+            '疑似漏音', _beat_in_bar(group[0], bar_map), group[0]['start_seconds'],
             _group_reference(group, ticks_per_beat)))
         _score_measure(measure)
 
 
-def _detect_octave_thickening(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_octave_thickening(groups, measures, ticks_per_beat, bar_map):
     for index, group in enumerate(groups):
         pitches = [note['note'] for note in group]
         if len(pitches) < 3 or not _octave_pairs(pitches):
@@ -561,22 +577,22 @@ def _detect_octave_thickening(groups, measures, ticks_per_beat, beats_per_bar):
             continue
         if group[0]['start_seconds'] - previous[0]['start_seconds'] > OCTAVE_RUN_WINDOW_SECONDS:
             continue
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         _merge_issue(measure, _issue(
             'naturalness', 'octave_run_thickened', 30,
             'An octave pattern gains an extra note, becoming {}; check whether the added note is part of '
             'the chord or a stray note.'.format(', '.join(note_name(pitch) for pitch in sorted(pitches))),
-            '疑似多餘音', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar),
+            '疑似多餘音', _beat_in_bar(group[0], bar_map),
             group[0]['start_seconds'], _group_reference(group, ticks_per_beat)))
         _score_measure(measure)
 
 
-def _detect_rapid_chord_changes(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_rapid_chord_changes(groups, measures, ticks_per_beat, bar_map):
     by_measure = defaultdict(list)
     for group in groups:
         if len(group) >= 3:
-            by_measure[_measure_number(group[0], ticks_per_beat, beats_per_bar)].append(group)
+            by_measure[_measure_number(group[0], bar_map)].append(group)
     for measure_number, chords_groups in by_measure.items():
         if len(chords_groups) < 4:
             continue
@@ -592,13 +608,13 @@ def _detect_rapid_chord_changes(groups, measures, ticks_per_beat, beats_per_bar)
             'playability', 'rapid_chord_changes', 40,
             '{} different chords of three or more notes change within one bar; check the hand movement and '
             'whether the passage is comfortable at the real tempo.'.format(len(chords)),
-            '演奏困難', _beat_in_bar(first, ticks_per_beat, beats_per_bar), first['start_seconds'],
+            '演奏困難', _beat_in_bar(first, bar_map), first['start_seconds'],
             _group_reference(chords_groups[0], ticks_per_beat),
             extra={'chord_count': len(chords), 'group_count': len(chords_groups)}))
         _score_measure(measure)
 
 
-def _detect_fast_bursts(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_fast_bursts(groups, measures, ticks_per_beat, bar_map):
     run = []
 
     def flush():
@@ -608,13 +624,13 @@ def _detect_fast_bursts(groups, measures, ticks_per_beat, beats_per_bar):
         if len(set(pitches)) < 2:
             return
         first = run[0][0]
-        measure_number = _measure_number(first, ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(first, bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         _merge_issue(measure, _issue(
             'naturalness', 'fast_short_burst_candidate', 30,
             '{} distinct single notes follow within about a sixteenth-note burst; compare the audio before '
             'deciding whether they are real or hallucinated notes.'.format(len(run)),
-            '疑似多餘音', _beat_in_bar(first, ticks_per_beat, beats_per_bar), first['start_seconds'],
+            '疑似多餘音', _beat_in_bar(first, bar_map), first['start_seconds'],
             _group_reference([note for group in run for note in group], ticks_per_beat), extra={'note_count': len(run)}))
         _score_measure(measure)
 
@@ -632,7 +648,7 @@ def _detect_fast_bursts(groups, measures, ticks_per_beat, beats_per_bar):
     flush()
 
 
-def _detect_isolated_wide_leaps(groups, measures, ticks_per_beat, beats_per_bar):
+def _detect_isolated_wide_leaps(groups, measures, ticks_per_beat, bar_map):
     for index, group in enumerate(groups):
         pitches = sorted(note['note'] for note in group)
         if len(pitches) != 2:
@@ -643,14 +659,14 @@ def _detect_isolated_wide_leaps(groups, measures, ticks_per_beat, beats_per_bar)
                       for other in (index + offset,) if 0 <= other < len(groups)
                       for note in groups[other]]
             if nearby and max(abs(pitch - value) for pitch in pitches for value in nearby) >= 7:
-                measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+                measure_number = _measure_number(group[0], bar_map)
                 measure = measures.setdefault(measure_number, _empty_measure(measure_number))
                 _merge_issue(measure, _issue(
                     'naturalness', 'suspicious_two_note_arpeggio', 25,
                     'Two-note figure {} is isolated from the nearby pattern; check the hand assignment and '
                     'whether one note belongs to the other hand.'.format(
                         ' / '.join(note_name(pitch) for pitch in pitches)),
-                    '演奏困難', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar),
+                    '演奏困難', _beat_in_bar(group[0], bar_map),
                     group[0]['start_seconds'], _group_reference(group, ticks_per_beat),
                     extra={'tags': ['suspicious_two_note_arpeggio']}))
                 _score_measure(measure)
@@ -668,14 +684,14 @@ def _detect_isolated_wide_leaps(groups, measures, ticks_per_beat, beats_per_bar)
         distance = min(abs(outlier - value) for value in nearby)
         if distance < 12:
             continue
-        measure_number = _measure_number(group[0], ticks_per_beat, beats_per_bar)
+        measure_number = _measure_number(group[0], bar_map)
         measure = measures.setdefault(measure_number, _empty_measure(measure_number))
         _merge_issue(measure, _issue(
             'naturalness', 'octave_pattern_outlier', 45,
             'Two-note figure {} has one note {} semitones away from the nearby pattern; check whether this '
             'is a wrong pitch or a hand-assignment artefact.'.format(
                 ' / '.join(note_name(pitch) for pitch in pitches), distance),
-            '疑似音高辨識錯誤', _beat_in_bar(group[0], ticks_per_beat, beats_per_bar),
+            '疑似音高辨識錯誤', _beat_in_bar(group[0], bar_map),
             group[0]['start_seconds'], _group_reference(group, ticks_per_beat),
             extra={'tags': ['isolated_wide_leap', 'suspicious_two_note_arpeggio'],
                    'outlier_pitch': outlier, 'distance_semitones': distance}))
@@ -999,10 +1015,18 @@ def _xml_gapped_chords(measure, result):
                         'pitch': pitch} for pitch, note in paired]))
 
 
-def analyze(midi_path, musicxml_path=None, bar_offset=0):
-    """Full read-only analysis; returns a JSON-ready dict."""
-    midi = analyze_midi(midi_path, bar_offset=bar_offset)
+def analyze(midi_path, musicxml_path=None, bar_offset=0, bar_one_tick=0, snap_ticks=None):
+    """Full read-only analysis; returns a JSON-ready dict.
+
+    Measure numbering follows `measure_map.BarMap`: `bar_one_tick` is the MIDI tick where display
+    measure 1 starts, `bar_offset` shifts the display numbering and `snap_ticks` (None = 1/16 beat,
+    0 = off) assigns an onset that starts just before a measure line to the measure it anticipates.
+    MusicXML measures are read in display measures.
+    """
+    midi = analyze_midi(midi_path, bar_offset=bar_offset, bar_one_tick=bar_one_tick, snap_ticks=snap_ticks)
     measures = midi['measures']
+    bar_map = BarMap(midi['ticks_per_beat'], midi['beats_per_bar'], bar_one_tick=bar_one_tick,
+                     bar_offset=bar_offset, snap_ticks=midi['snap_ticks'])
     dimensions = {'playability': True, 'naturalness': True, 'notation': bool(musicxml_path)}
     notation = None
     if musicxml_path:
@@ -1011,7 +1035,6 @@ def analyze(midi_path, musicxml_path=None, bar_offset=0):
         for xml_number, xml_result in notation.items():
             midi_number = xml_number - bar_offset
             measure = measures.setdefault(midi_number, _empty_measure(midi_number))
-            measure['display_measure'] = xml_number
             measure.setdefault('available', {})['notation'] = True
             for issue in xml_result['issues']:
                 _merge_issue(measure, issue)
@@ -1024,6 +1047,7 @@ def analyze(midi_path, musicxml_path=None, bar_offset=0):
         if not musicxml_path:
             measure['scores']['notation'] = None
         _score_measure(measure)
+    _stamp_measure_numbers(measures, bar_map)
 
     ordered = [measures[number] for number in sorted(measures)]
     priority = sorted(ordered, key=lambda measure: (-measure['risk_score'], measure['display_measure']))
@@ -1047,7 +1071,13 @@ def analyze(midi_path, musicxml_path=None, bar_offset=0):
             'ticks_per_beat': midi['ticks_per_beat'],
             'beats_per_bar': midi['beats_per_bar'],
             'bar_offset': bar_offset,
-            'display_bar_rule': 'display_measure = MIDI measure + bar_offset; MusicXML uses display measures',
+            'midi_bar_one_tick': bar_one_tick,
+            'snap_ticks': midi['snap_ticks'],
+            'display_bar_rule': 'display_measure = floor((tick - {}) / bar_ticks) + 1 {} {}; '
+                                'MusicXML uses display measures{}'.format(
+                                    bar_one_tick, '-' if bar_offset < 0 else '+', abs(bar_offset),
+                                    '; onsets within {} ticks before a measure line count in the measure '
+                                    'they anticipate'.format(midi['snap_ticks']) if midi['snap_ticks'] else ''),
         },
         'dimensions': dimensions,
         'measure_count': len(ordered),
@@ -1101,7 +1131,7 @@ def write_markdown(result, path, top=15):
     ]
     for measure in result['priority'][:top]:
         lines.append('### Measure {} (MIDI {}) - risk {} ({})'.format(
-            measure['display_measure'], measure['measure'], measure['risk'], measure['risk_score']))
+            measure['display_measure'], measure['midi_measure'], measure['risk'], measure['risk_score']))
         if measure['no_onsets']:
             lines.append('- No MIDI onsets in this measure; sustained notes may continue from earlier bars.')
         lines.extend(_issue_lines(measure))
@@ -1120,11 +1150,22 @@ def main(argv=None):
     parser.add_argument('--musicxml', help='MusicXML of the same passage; enables notation checks.')
     parser.add_argument('--bar-offset', type=int, default=0,
                         help='display measure = MIDI measure + this offset (for example -2 with two lead bars).')
+    parser.add_argument('--midi-bar-one-tick', type=int, default=0, metavar='TICK',
+                        help='MIDI tick where display measure 1 starts (the video project\'s midi_bar_one_tick, '
+                             'for example 3840 for two lead-in bars at 480 PPQ).')
+    parser.add_argument('--snap-ticks', type=int, nargs='?', const=None, default=0, metavar='TICK',
+                        help='count an onset that starts this many ticks before a measure line in the measure it '
+                             'anticipates; without a value the default 1/16 beat (30 ticks at 480 PPQ) is used. '
+                             'Off unless given.')
     parser.add_argument('--json', help='Write the structured result here.')
     parser.add_argument('--markdown', help='Write the human-readable report here.')
     parser.add_argument('--top', type=int, default=15, help='Measures in the Markdown priority list.')
     args = parser.parse_args(argv)
-    result = analyze(args.input_midi, args.musicxml, args.bar_offset)
+    try:
+        result = analyze(args.input_midi, args.musicxml, args.bar_offset,
+                         bar_one_tick=args.midi_bar_one_tick, snap_ticks=args.snap_ticks)
+    except ValueError as error:
+        parser.error(str(error))
     if args.json:
         write_json(result, args.json)
         print('Writing quality JSON: {}'.format(args.json))
