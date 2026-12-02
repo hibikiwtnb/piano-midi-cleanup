@@ -146,9 +146,9 @@ class Panel:
 
         self.midi = tk.StringVar(value=self.settings.get('midi', ''))
         self.selected_midi = self.midi.get().strip()
-        self.source = tk.StringVar(value=self.settings.get('source', 'reuse'))
-        self.bpm = tk.StringVar(value=self.settings.get('bpm', ''))
-        self.audio = tk.StringVar(value=self.settings.get('audio', ''))
+        self.source = tk.StringVar(value='reuse')
+        self.bpm = tk.StringVar(value='')
+        self.audio = tk.StringVar(value='')
         self.meter = tk.StringVar()
         self.meter_values = {}
         self.switches = {name: tk.BooleanVar() for name, _, _ in SWITCHES}
@@ -417,8 +417,11 @@ class Panel:
         if selected == self.selected_midi:
             return
         self.selected_midi = selected
+        self.source.set('reuse')
         self.bpm.set('')
+        self.audio.set('')
         self.preview_path = None
+        self.update_source()
 
     def open_in_processing(self, midi_path):
         self.midi.set(midi_path)
