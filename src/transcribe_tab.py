@@ -8,8 +8,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
+import bytedance_engine
+from engine_process import run_engine
 from gui_i18n import tr
 import model_store
+import transkun_engine
 
 
 AUDIO_EXTENSIONS = ('.flac', '.wav', '.mp3', '.m4a', '.aif', '.aiff', '.ape')
@@ -21,6 +24,7 @@ SEPARATION_ENGINES = (
 )
 TRANSCRIPTION_ENGINES = (
     ('bytedance', 'Piano Transcription (ByteDance)', 'The model the cleanup rules are tuned for.'),
+    ('transkun', 'Transkun V2', 'Note ends follow key releases.'),
 )
 DEVICES = (
     ('auto', 'Auto (GPU first)'),
@@ -115,6 +119,13 @@ class TranscribeTab(ttk.Frame):
                 self.descriptions[str(variable)] = (variable, choices, description)
                 variable.trace_add('write', lambda *_, key=str(variable): self.describe(key))
 
+        ttk.Button(engines, text=tr('Choose installation...'), command=self.choose_engine_folder).grid(
+            row=1, column=3, sticky='e')
+        self.installation_label = ttk.Label(engines, foreground='#555555', wraplength=280)
+        self.installation_label.grid(row=2, column=2, sticky='w')
+        self.default_installation = ttk.Button(engines, text=tr('Use default installation'),
+                                               command=self.reset_bytedance_folder)
+        self.default_installation.grid(row=2, column=3, sticky='e')
         self.models_label = ttk.Label(engines, foreground='#555555')
         self.models_label.grid(row=3, column=1, columnspan=2, sticky='w', padx=6, pady=(6, 0))
         self.download_button = ttk.Button(engines, text=tr('Download now'), command=self.download_only)
@@ -281,21 +292,62 @@ class TranscribeTab(ttk.Frame):
     def separating(self):
         return self.choice_key(self.separation, SEPARATION_ENGINES) != 'none'
 
+    def uses_transkun(self):
+        return self.choice_key(self.transcription, TRANSCRIPTION_ENGINES) == 'transkun'
+
+    def choose_engine_folder(self):
+        if self.uses_transkun():
+            key, title = 'transkun_folder', 'Choose the Transkun installation folder'
+        else:
+            key, title = 'bytedance_folder', 'Choose the ByteDance installation folder'
+        folder = filedialog.askdirectory(title=tr(title), initialdir=self.settings.get(key) or None)
+        if folder:
+            self.settings[key] = folder
+            self.save_settings(self.settings)
+            self.show_models()
+
+    def reset_bytedance_folder(self):
+        self.settings.pop('bytedance_folder', None)
+        self.save_settings(self.settings)
+        self.show_models()
+
+    @staticmethod
+    def transkun_problem(installation):
+        if installation is None:
+            return tr('Transkun installation not found.')
+        missing = installation.missing_file()
+        if missing:
+            return tr('Missing file: {}').format(missing.name)
+        return ''
+
     def needed_models(self):
+        """Weights managed by the downloader. Transkun ships its own weights."""
         models = []
         if self.separating():
             import separation
             models.append(separation.required_model())
-        models.append(model_store.MODELS['bytedance'])
+        if not self.uses_transkun():
+            models.append(model_store.bytedance_model(self.settings.get('bytedance_folder')))
         return models
 
     def show_models(self):
         parts = []
+        missing = False
         for model in self.needed_models():
-            state = tr('ready') if model.ready() else tr('not downloaded (about {} MB)').format(model.size_mb())
+            ready = model.ready()
+            missing = missing or not ready
+            state = tr('ready') if ready else tr('not downloaded (about {} MB)').format(model.size_mb())
             parts.append('{}: {}'.format(model.name, state))
+        folder = self.settings.get('bytedance_folder') if not self.uses_transkun() else None
+        self.installation_label.configure(text=folder or '')
+        if folder:
+            self.default_installation.grid()
+        else:
+            self.default_installation.grid_remove()
+        if self.uses_transkun():
+            installation = transkun_engine.locate(self.settings.get('transkun_folder'))
+            parts.append('Transkun V2: ' + (self.transkun_problem(installation) or tr('ready')))
         self.models_label.configure(text='   '.join(parts))
-        missing = any(not model.ready() for model in self.needed_models())
         self.download_button.configure(state='normal' if missing and self.worker is None else 'disabled')
 
     def confirm_downloads(self):
@@ -303,12 +355,13 @@ class TranscribeTab(ttk.Frame):
         missing = [model for model in self.needed_models() if not model.ready()]
         if not missing:
             return True
-        lines = ['{}: {} MB ({})'.format(model.name, model.size_mb(), ', '.join(model.source_hosts()))
+        lines = ['{}: {} MB ({})\n{}'.format(model.name, model.size_mb(), ', '.join(model.source_hosts()),
+                                            tr('Saved to {}').format(model.path))
                  for model in missing]
         return messagebox.askyesno(
             tr('Download models'),
             tr('These models are not on this computer yet and will be downloaded:') + '\n\n' +
-            '\n'.join(lines) + '\n\n' + tr('Saved to {}').format(model_store.MODELS_DIR),
+            '\n\n'.join(lines),
             parent=self)
 
     def missing_package_message(self):
@@ -349,9 +402,21 @@ class TranscribeTab(ttk.Frame):
             'piano': piano,
             'midi': midi,
             'models': self.needed_models(),
+            'engine': self.choice_key(self.transcription, TRANSCRIPTION_ENGINES),
             'device': self.choice_key(self.device, DEVICES),
             'regenerate': self.regenerate.get(),
         }
+        if self.uses_transkun() and not download_only:
+            job['transkun'] = transkun_engine.locate(self.settings.get('transkun_folder'))
+            if job['regenerate'] or not os.path.exists(midi):
+                problem = self.transkun_problem(job['transkun'])
+                if problem:
+                    messagebox.showerror('Transkun V2', problem, parent=self)
+                    return
+        if job['engine'] == 'bytedance':
+            folder = self.settings.get('bytedance_folder')
+            job['python'] = bytedance_engine.installation_python(folder) if folder else None
+            job['checkpoint'] = next(model.path for model in job['models'] if model.key == 'bytedance')
         self.cancel.clear()
         self.worker = threading.Thread(target=self.work, args=(job,), daemon=True)
         self.start_button.configure(state='disabled')
@@ -412,7 +477,13 @@ class TranscribeTab(ttk.Frame):
                 put(('step', 'Transcribe', 'Running'))
                 put(('progress', 0))
                 log(tr('Transcribing {}...').format(os.path.basename(source)))
-                self.transcribe(source, job['midi'], job['device'])
+                if job['engine'] == 'transkun':
+                    temporary = os.path.splitext(job['midi'])[0] + '.partial.mid'
+                    if not transkun_engine.transcribe(job['transkun'], source, temporary, job['device'], self.cancel):
+                        raise model_store.DownloadCancelled()
+                    os.replace(temporary, job['midi'])
+                else:
+                    self.transcribe(source, job['midi'], job['device'], job['checkpoint'], job['python'], self.cancel)
                 put(('progress', 100))
                 put(('step', 'Transcribe', 'Done'))
             put(('done', job['midi']))
@@ -428,16 +499,15 @@ class TranscribeTab(ttk.Frame):
                             os.remove(partial)
 
     @staticmethod
-    def transcribe(audio_path, midi_path, device):
-        import librosa
-        import torch
-        from piano_transcription_inference import PianoTranscription, sample_rate
-        use_cuda = device != 'cpu' and torch.cuda.is_available()
-        transcriptor = PianoTranscription(device=torch.device('cuda' if use_cuda else 'cpu'),
-                                          checkpoint_path=str(model_store.MODELS['bytedance'].path))
-        audio, _ = librosa.load(audio_path, sr=sample_rate, mono=True)
+    def transcribe(audio_path, midi_path, device, checkpoint=None, python=None, cancel=None):
+        checkpoint = checkpoint or model_store.MODELS['bytedance'].path
         temporary = os.path.splitext(midi_path)[0] + '.partial.mid'
-        transcriptor.transcribe(audio, temporary)
+        if python:
+            command = [str(python), '-u', bytedance_engine.__file__, audio_path, temporary, device, str(checkpoint)]
+            if not run_engine(command, cancel or threading.Event()):
+                raise model_store.DownloadCancelled()
+        else:
+            bytedance_engine.transcribe(audio_path, temporary, device, checkpoint)
         os.replace(temporary, midi_path)
 
     def poll(self):
@@ -468,7 +538,7 @@ class TranscribeTab(ttk.Frame):
                 finished = True
                 midi = values[0]
                 if midi is None:
-                    self.write_log(tr('Models are ready.'))
+                    self.write_log(tr('Downloads complete.'))
                 else:
                     states['Hand over to Processing'] = 'Done'
                     self.show_steps(states)

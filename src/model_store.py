@@ -10,7 +10,7 @@ import os
 import shutil
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -36,6 +36,9 @@ class Model:
     unzip_member: str = ''  # Directory inside the zip to extract to `path`.
 
     def ready(self):
+        if self.key == 'bytedance':
+            # The inference package attempts its own download below this size.
+            return self.path.is_file() and self.path.stat().st_size >= 160_000_000
         return self.path.exists()
 
     def size_mb(self):
@@ -78,6 +81,26 @@ MODELS = {
               'CRNN_note_F1%3D0.9677_pedal_F1%3D0.9186.pth?download=1',),
     ),
 }
+
+
+def bytedance_model(folder=None):
+    model = MODELS['bytedance']
+    if not folder:
+        return model
+    root = Path(folder)
+    # PianoTrans bundles the checkpoint in its data folder. Source installs
+    # commonly keep the original Zenodo download beside the application.
+    data_dir = root / model.path.parent.name
+    fallback = (data_dir if data_dir.is_dir() else root) / model.path.name
+    for directory in (root, data_dir):
+        for name in (model.path.name, 'CRNN_' + model.path.name):
+            path = directory / name
+            if path.is_file():
+                candidate = replace(model, path=path)
+                if candidate.ready():
+                    return candidate
+                fallback = path
+    return replace(model, path=fallback)
 
 
 def download(model, progress=None, cancel=None, log=None):
