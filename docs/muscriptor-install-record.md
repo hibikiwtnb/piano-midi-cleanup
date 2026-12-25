@@ -1,4 +1,4 @@
-# MuScriptor on szserver
+# MuScriptor 安裝與轉譜記錄
 
 核對日期：2026-10-23。
 
@@ -8,9 +8,9 @@
 |---|---|
 | 官方穩定版 | 0.4.0，2026-10-20 發布 |
 | 本次安裝版本 | 0.4.0，來自 PyPI |
-| 新版官方入口 | `/home/kn/.local/bin/muscriptor` |
-| 新版 Python | `/data/apps/muscriptor/.venv/bin/python` |
-| 舊整合程式 | `/models/apps/music-to-midi`，仍固定 0.2.2a1 |
+| 新版官方入口 | 使用者層級官方 CLI（`~/.local/bin/muscriptor`） |
+| 新版 Python | 伺服器應用目錄下獨立 venv 的 Python |
+| 舊整合程式 | 伺服器共用環境，仍固定 0.2.2a1 |
 | Large 權重 revision | `8809fdfbed2affa7ade94a7059e746e3880720e7`，與原有版本相同 |
 | Large 權重大小 | 5,465,642,136 bytes，已在本機快取 |
 | 本次新增 app 目錄大小 | 約 96 MB；未複製 PyTorch 或重新下載 Large |
@@ -19,24 +19,15 @@
 
 ## 環境安排
 
-舊環境含多個轉譜工具，使用 NumPy 1.26.4；新版 MuScriptor 在 Linux 要求 NumPy 2。為避免變更共用環境，新版安裝在 `/data/apps/muscriptor/.venv`，使用自己的 MuScriptor、NumPy 2.2.6 及更新的 FastAPI 等依賴。
+舊環境含多個轉譜工具，使用 NumPy 1.26.4；新版 MuScriptor 在 Linux 要求 NumPy 2。為避免變更共用環境，新版安裝在獨立 venv，使用自己的 MuScriptor、NumPy 2.2.6 及更新的 FastAPI 等依賴。
 
-新環境透過 `.pth` 讀取舊環境的套件目錄，沿用 PyTorch 2.9.1、torchaudio 2.9.1 與 CUDA 套件。這不是完全獨立的環境：仍依賴 `/models/apps/music-to-midi/.venv-szserver`，不能把舊環境刪除。新版套件優先於共用套件載入；安裝沒有改寫舊環境的套件。
+新環境透過 `.pth` 讀取舊環境的套件目錄，沿用 PyTorch 2.9.1、torchaudio 2.9.1 與 CUDA 套件。這不是完全獨立的環境：仍依賴舊共用環境的 venv，不能把舊環境刪除。新版套件優先於共用套件載入；安裝沒有改寫舊環境的套件。
 
 舊共用環境內 aria-amt、audio-separator、transformers-kt 等既有依賴衝突，仍記錄在安裝日誌中；本次未修復其他工具，也不能據新版 CLI 可載入宣稱其他工具可正常運作。
 
-新版啟動入口設定既有 Hugging Face 快取：
+新版啟動入口設定既有 Hugging Face 快取：`HF_HOME` 與 `HF_HUB_CACHE` 指向伺服器上的共用 HF 快取目錄（`music-to-midi`）。
 
-```text
-HF_HOME=/models/hf-cache/music-to-midi
-HF_HUB_CACHE=/models/hf-cache/music-to-midi/hub
-```
-
-Large 模型檔案位於：
-
-```text
-/models/hf-cache/music-to-midi/hub/models--MuScriptor--muscriptor-large/snapshots/8809fdfbed2affa7ade94a7059e746e3880720e7/
-```
+Large 模型檔案位於該共用 HF 快取的 snapshots 目錄（`models--MuScriptor--muscriptor-large`，revision 同上）。
 
 ## 更新帶來什麼
 
@@ -50,7 +41,7 @@ Large 權重的上游 revision 仍與已下載版本一致，因此本次是執�
 - 鋼琴分離音軌可用官方樂器條件 `acoustic_piano`；比較時記錄是否啟用此限制。
 - 原始轉譜比較應使用 `--detect-tempo false`，不啟用量化、補空隙或裁除前導小節，再統一使用本專案的 BPM 與第一拍對齊。
 - 新版節拍偵測使用 Beat This；相關節拍模型未在本次執行或確認快取，首次使用可能需要額外下載。
-- Large 載入及轉譜前須重新閱讀 szserver 的 `/models/apps/HARDWARE_USAGE.md` 並記錄資源使用，完成後標記釋放。官方載入器的暫時顯存需求及本次處理方式見下節。
+- Large 載入及轉譜前須重新閱讀伺服器的硬體資源使用規則文件（HARDWARE_USAGE.md）並記錄資源使用，完成後標記釋放。官方載入器的暫時顯存需求及本次處理方式見下節。
 - 程式碼為 MIT，模型權重為 CC BY-NC 4.0 並附模型頁使用條件；不能把程式碼授權當作權重可商用的依據。
 
 ## 已確認與尚未確認
@@ -59,7 +50,7 @@ Large 權重的上游 revision 仍與已下載版本一致，因此本次是執�
 
 已完成下節記錄的 Large GPU 鋼琴限定轉譜；尚未執行節拍偵測、人工試聽評分或官方 Web UI。轉譜成功不等於已驗證準確率。
 
-伺服器安裝紀錄位於 `/data/apps/muscriptor/`：`README.md`、`installation-status.json`、`install.log`、`transcribe-help.txt`、`requirements-lock.txt`。版本清單只涵蓋新版環境新增的套件，不是包含共用環境的完整重建鎖檔。
+伺服器安裝紀錄保存在伺服器應用目錄下：`README.md`、`installation-status.json`、`install.log`、`transcribe-help.txt`、`requirements-lock.txt`。版本清單只涵蓋新版環境新增的套件，不是包含共用環境的完整重建鎖檔。
 
 ## La la 勇気のうた：鋼琴限定實際轉譜
 
@@ -84,7 +75,7 @@ Large 權重的上游 revision 仍與已下載版本一致，因此本次是執�
 
 官方 0.4.0 載入器先在 GPU 建立模型，再把完整 safetensors 權重也載入同一 GPU。本機 GPU 1 當時另有約 1.5 GB 佔用，初次 float32 載入因兩份模型暫時並存而顯存不足。成功執行採用僅對該程序生效的載入函數替換：safetensors 先在 CPU 解碼，再由官方 `load_state_dict()` 複製至 GPU 模型。未變更權重、float32 精度、官方解碼邏輯或已安裝套件原始碼，也未終止其他服務。一般官方 CLI 直接載入仍可能遇到同一顯存限制；本次成功不表示該載入限制已在套件中修好。
 
-伺服器證據位於 `/data/apps/muscriptor/lala-comparison-20261023/`，保留完整執行腳本、命令列、來源與輸出雜湊、成功與初次 OOM 日誌。結果已取回本機 repo 的 `testdata/transkun-lala-20261023/lala-muscriptor-piano-raw.mid`；原始資料依 repo 規則不提交。GPU 已釋放並更新資源交流記錄。
+伺服器證據保存在對應的比較記錄目錄（`lala-comparison-20261023`），保留完整執行腳本、命令列、來源與輸出雜湊、成功與初次 OOM 日誌。結果已取回本機 repo 的 `testdata/transkun-lala-20261023/lala-muscriptor-piano-raw.mid`；原始資料依 repo 規則不提交。GPU 已釋放並更新資源交流記錄。
 
 ## 官方資料
 
