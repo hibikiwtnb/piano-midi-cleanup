@@ -124,12 +124,12 @@ MuScriptor Large 需要 GPU，一首要幾分鐘，輸出沒有力度和踏板�
 
 | 機器 | 執行方式 | 結果 | 換算 4 分鐘的歌 |
 |:---|:---|:---|:---|
-| x280（Windows 11，i5-8250U，8 GB） | onnxruntime 1.31.1，CPU | 10 秒音訊花 102 秒（每段約 16 秒） | 約 40 分鐘 |
-| x280 | onnxruntime-directml，Intel UHD 620 | 失敗：0x8007000E，顯示記憶體不足 | — |
+| Windows 筆電（Windows 11，i5-8250U，8 GB） | onnxruntime 1.31.1，CPU | 10 秒音訊花 102 秒（每段約 16 秒） | 約 40 分鐘 |
+| Windows 筆電 | onnxruntime-directml，Intel UHD 620 | 失敗：0x8007000E，顯示記憶體不足 | — |
 | Apple Silicon Mac | onnxruntime，CPU | 30 秒音訊花 142 秒 | 約 19 分鐘 |
 | Apple Silicon Mac | 現有 Core ML 版 | 5 分 41 秒的歌花 3 分 07 秒 | 約 2 分鐘 |
 
-- 沒有測到 NVIDIA 顯卡：x280 沒有獨立顯卡；另一部 GPU 伺服器被其他服務佔滿，磁碟空間也不足，所以沒有在上面測。
+- 沒有測到 NVIDIA 顯卡：Windows 筆電沒有獨立顯卡；另一部 GPU 伺服器被其他服務佔滿，磁碟空間也不足，所以沒有在上面測。
 
 **和 Core ML 版的輸出比較**
 - 樣本：《A song for You! You? You!!》Off Vocal，第 60–90 秒。

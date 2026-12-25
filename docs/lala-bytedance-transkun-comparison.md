@@ -168,7 +168,7 @@ Transkun 輸出 MIDI SHA-256：
 
 ## MuScriptor Large 三方比較
 
-MuScriptor 使用與本次 Transkun 完全相同、已核對 SHA-256 的來源 WAV；0.4.0、Large、float32、GPU 1，生成時明確限制 `acoustic_piano`。關閉節拍偵測、量化及補空隙，未套用本專案清理。執行細節見 [MuScriptor 安裝與轉譜記錄](muscriptor-install-record.md)。字節仍使用既有 MIDI，來源雜湊限制同前。
+MuScriptor 使用與本次 Transkun 完全相同、已核對 SHA-256 的來源 WAV；0.4.0、Large、float32、GPU 1，生成時明確限制 `acoustic_piano`。關閉節拍偵測、量化及補空隙，未套用本專案清理。執行細節見 [MuScriptor 轉譜記錄](muscriptor.md)。字節仍使用既有 MIDI，來源雜湊限制同前。
 
 ### 全曲與兩兩吻合度
 
